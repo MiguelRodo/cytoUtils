@@ -27,13 +27,16 @@ jobs:
           fields <- read.dcf("DESCRIPTION", fields = c("Imports", "LinkingTo"))
           deps <- trimws(unlist(strsplit(c(fields), ",", fixed = TRUE)))
           deps <- sub("[[:space:]]*[(].*$", "", deps)
-          missing <- deps[!vapply(deps, requireNamespace, logical(1), quietly = TRUE)]
+          missing <- setdiff(deps, rownames(installed.packages()))
           if (length(missing)) {
             BiocManager::install(missing, lib = Sys.getenv("R_LIBS_USER"), version = "3.20",
                                  ask = FALSE, update = FALSE, dependencies = NA, Ncpus = 2L)
           }
-          failed <- deps[!vapply(deps, requireNamespace, logical(1), quietly = TRUE)]
-          if (length(failed)) stop("Unavailable dependencies: ", paste(failed, collapse = ", "))
+          writeLines(deps, "/tmp/cytoutils-deps")
+          RS
+          # Start fresh so versions loaded before installation cannot mask upgrades.
+          Rscript --vanilla - <<'RS'
+          for (dep in readLines("/tmp/cytoutils-deps")) loadNamespace(dep)
           RS
           R CMD INSTALL --library="$R_LIBS_USER" .
           Rscript --vanilla -e 'library(cytoUtils); stopifnot(as.character(packageVersion("cytoUtils")) == "0.1.1"); print(sessionInfo())'
