@@ -1,0 +1,39 @@
+name: Verify cytoUtils dependencies on Bioconductor 3.20
+on:
+  push:
+    branches: [ci/verify-namespace-imports]
+permissions:
+  contents: read
+jobs:
+  install-and-load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container: bioconductor/bioconductor_docker:RELEASE_3_20@sha256:5053f59de1c1a79b5a05d820ba722bae62ded0c1042e547189aa0226f111ea7e
+    env:
+      R_LIBS_USER: /tmp/cytoutils-test-library
+      MAKEFLAGS: -j2
+    steps:
+      - name: Install from DESCRIPTION and load in a new process
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch fix-declare-namespace-imports https://github.com/MiguelRodo/cytoUtils.git /tmp/cytoutils-source
+          cd /tmp/cytoutils-source
+          test "$(git rev-parse HEAD)" = d0b8cfdb8c123afeb0dd63df161cf2a1753af5e9
+          mkdir -p "$R_LIBS_USER"
+          Rscript --vanilla - <<'RS'
+          stopifnot(as.character(BiocManager::version()) == "3.20")
+          stopifnot(!requireNamespace("cytoUtils", quietly = TRUE))
+          fields <- read.dcf("DESCRIPTION", fields = c("Imports", "LinkingTo"))
+          deps <- trimws(unlist(strsplit(c(fields), ",", fixed = TRUE)))
+          deps <- sub("[[:space:]]*[(].*$", "", deps)
+          missing <- deps[!vapply(deps, requireNamespace, logical(1), quietly = TRUE)]
+          if (length(missing)) {
+            BiocManager::install(missing, lib = Sys.getenv("R_LIBS_USER"), version = "3.20",
+                                 ask = FALSE, update = FALSE, dependencies = NA, Ncpus = 2L)
+          }
+          failed <- deps[!vapply(deps, requireNamespace, logical(1), quietly = TRUE)]
+          if (length(failed)) stop("Unavailable dependencies: ", paste(failed, collapse = ", "))
+          RS
+          R CMD INSTALL --library="$R_LIBS_USER" .
+          Rscript --vanilla -e 'library(cytoUtils); stopifnot(as.character(packageVersion("cytoUtils")) == "0.1.1"); print(sessionInfo())'
